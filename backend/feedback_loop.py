@@ -14,8 +14,6 @@ def log_candidate_rule(decision: dict, facts: list, operator_confirmed: bool = T
     # Only care about scenarios where a risk was flagged WITHOUT a specific rule
     if decision.get("risk_detected") and not decision.get("rule_trace"):
         
-        serialized_facts = [str(f) for f in facts]
-        
         record = {
             "timestamp": datetime.utcnow().isoformat(),
             "operator_confirmed": operator_confirmed,
@@ -25,7 +23,7 @@ def log_candidate_rule(decision: dict, facts: list, operator_confirmed: bool = T
                 "reason": decision.get("reason"),
                 "retrieved_precedents": decision.get("retrieved_precedents", [])
             },
-            "facts_present": serialized_facts
+            "facts_present": facts
         }
         
         with open(LOG_FILE, "a") as f:
@@ -38,7 +36,6 @@ def log_rejected_risk(decision: dict, facts: list):
     Logs a scenario where an operator explicitly rejected a flagged risk (false positive).
     Valuable for tuning anomaly thresholds and refining existing rules.
     """
-    serialized_facts = [str(f) for f in facts]
     
     record = {
         "timestamp": datetime.utcnow().isoformat(),
@@ -49,7 +46,7 @@ def log_rejected_risk(decision: dict, facts: list):
             "rule_trace": decision.get("rule_trace", []),
             "retrieved_precedents": decision.get("retrieved_precedents", [])
         },
-        "facts_present": serialized_facts
+        "facts_present": facts
     }
     
     with open(REJECT_LOG_FILE, "a") as f:

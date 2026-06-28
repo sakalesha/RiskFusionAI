@@ -37,6 +37,8 @@ A common question during architecture reviews is: *"Why do we have so many small
   Feature Engineering is pure math (Welford's algorithm, slopes). CEP is domain logic (determining what slope qualifies as a "Sustained Rise"). If we merged them, tweaking the mathematical smoothing formula might accidentally break the safety threshold logic.
 * **Why not combine CEP + Rule Engine?**
   The Rule Engine operates on state (e.g., "Is permit active?"). CEP operates on time (e.g., "Has gas risen for 5 ticks?"). By forcing CEP to output a discrete event (`SustainedRise`), the Rule Engine doesn't have to know anything about time. It just checks if the event exists right now.
+* **Why not combine Bayesian Network + Decision Engine?**
+  The Bayesian Network is purely mathematical—it computes a raw float (e.g., 0.94) blending rule severity, Z-scores, and historical RandomForest probability. The Decision Engine is purely structural—its job is to shape that float, alongside the fired rules and precedents, into the specific JSON payload expected by the frontend. By keeping them separate, we can swap the math heuristic for a true graphical model (like `pgmpy`) without breaking the API schema.
 * **Why not combine Decision Engine + Orchestrator?**
   The Decision Engine is purely analytical—it concludes "There is a critical risk." The Orchestrator is operational—it says "Because there is a critical risk, I will sound the siren and warn adjacent zones." Keeping them separate means we can swap out the alarm systems without touching the AI logic.
 
@@ -52,6 +54,10 @@ A common question during architecture reviews is: *"Why do we have so many small
   * *Strengths:* Hard thresholds (e.g., H2S > 10) are easy to audit.
   * *Limitations:* If a sensor slowly drifts from 1 to 9 over a week, a hard threshold ignores it until it's too late. Anomaly detection catches the drift early.
   * *Trade-off Made:* We use both. The Rule Engine handles the hard thresholds, while the Anomaly detector flags the silent drifts.
+* **1-Hop Cross-Zone Propagation vs. Infinite Cascade**
+  * *Strengths:* Warns operators in adjacent zones immediately before a hazard (like a gas leak or fire) physically crosses the threshold, catching cascading failures early.
+  * *Limitations:* Generates more "precautionary" alerts, increasing the cognitive load on operators and risking alert fatigue if the hazard never actually spreads.
+  * *Trade-off Made:* We limited propagation strictly to a 1-hop radius and hard-downgraded the severity to `PRECAUTIONARY_ALERT`. This prevents a single localized emergency from lighting up the entire factory floor's dashboards, containing the alert blast radius while prioritizing immediate safety.
 
 ---
 
@@ -99,11 +105,15 @@ A common question during architecture reviews is: *"Why do we have so many small
 * **Why Isn't the Previous Stage Enough?** The Rule Engine is rigidly logical; it has no memory of the real world.
 * **Why Is the Next Stage Needed?** We now have rules and precedents, but we need to quantify how confident we are in this risk.
 
-### Stage 7: Probabilistic Scoring (Bayesian Network)
+### Stage 7: Probabilistic Scoring (Bayesian & Supervised ML)
 * **The Problem:** We have binary rules (True/False) and continuous anomalies (0.0 - 1.0). We need a single metric to convey urgency.
-* **Why This Module Exists:** To blend deterministic rules and fuzzy statistics into a unified probability.
+* **Why This Module Exists:** To blend deterministic rules, fuzzy statistics, and historical machine learning probabilities into a unified confidence score.
 * **What New Information Does It Add:** A final `Confidence Score` (e.g., `0.94`).
-* **Why Isn't the Previous Stage Enough?** A rule firing is bad, but a rule firing *while* anomalies are spiking is catastrophic. We need a system to weigh them together.
+* **Why Isn't the Previous Stage Enough?** A rule firing is bad, but a rule firing *while* anomalies are spiking *and* historical operators have confirmed similar patterns is catastrophic. We need a system to weigh them together.
+* **Guardrails for ML in the Critical Path:** Placing a black-box ML classifier (`RandomForest`) directly in the safety-critical path introduces risk. To mitigate this, the architecture enforces strict boundaries:
+  1. **Bounded Influence:** The ML probability acts only as a multiplier. It is mathematically incapable of overriding a fired deterministic rule (which enforces a hard 0.85 confidence floor).
+  2. **Safe Fallbacks:** If the ML model is untrained or missing, the system catches the exception and injects a neutral `0.5` multiplier, ensuring the pipeline never breaks during a cold start.
+  3. **Offline Validation:** The training script (`train_classifier.py`) enforces a mandatory 20% held-out test set evaluation, requiring data scientists to review the precision/recall matrix before promoting a new `.pkl` model to production.
 * **Why Is the Next Stage Needed?** We have all the analytics, but no action has been taken.
 
 ### Stage 8: Decision Engine & Orchestrator
@@ -149,23 +159,27 @@ Let's follow a single sensor reading through the entire pipeline to watch how in
 * *Why move on:* We need historical precedent for the operators.
 
 **6. Vector Database**
-* *Transformation:* The rule firing opens the "Gate". The facts are embedded and cross-referenced.
+* *Transformation:* A fired rule or a high anomaly score opens the "Gate". The facts are embedded and cross-referenced.
 * *What it knows now:* This exact scenario caused a minor deflagration in 2021.
 * *What it doesn't know:* How to rank the overall urgency of this specific instance.
 * *Why move on:* We need a final probability score.
 
 **7. Probabilistic Scoring**
-* *Transformation:* Blends the Rule (0.85) with the Anomaly Score (0.6).
-* *What it knows now:* The AI is 94% confident this is a critical emergency.
+* *Transformation:* Blends the Rule (0.85) with the Anomaly Score (0.6) using a strong prior formula: `Confidence = 0.85 + (AnomalyScore * 0.15)`. (Note: Deterministic rules are treated as hard safety invariants; statistical silence will **not** discount this 0.85 baseline). If no rule fires, pure anomalies use a weaker baseline: `Confidence = 0.60 + (AnomalyScore * 0.2)`.
+* *What it knows now:* The AI is 94% confident this is a critical emergency (`0.85 + (0.6 * 0.15) = 0.94`).
 * *What it doesn't know:* Who to alert and how.
 * *Why move on:* We must orchestrate a response.
 
 **8. Decision Engine & Orchestrator**
-* *Transformation:* Bundles the payload, drops empty arrays, emits a `CRITICAL_RISK` alert for Zone A, and checks topology to emit a `PRECAUTIONARY_ALERT` for Zone B.
+* *Transformation:* Bundles the payload, drops empty arrays, emits a `CRITICAL_RISK` alert for Zone A, and checks topology to emit a `PRECAUTIONARY_ALERT` for 1-hop adjacent zones (e.g., Zone B).
 * *What it knows now:* The incident has been dispatched to human safety officers.
 
-**9. Human Feedback**
+**9. Human Feedback & Supervised Learning**
 * *Transformation:* A human clicks `Confirm Risk` or `Reject Risk`.
-* *What it knows now:* The AI learns whether its inference was correct, logging the facts to `.jsonl` files for future hyperparameter tuning.
+* *What it knows now:* The AI learns whether its inference was correct, logging the facts to `.jsonl` files. A RandomForest model continuously trains on this log, injecting real-time historical probability back into Step 7.
+* *Telemetry Visibility:* Simultaneously, a `Logger` forwards the frontend operator clicks, dropped connections, and UI rendering crashes to a central `POST /api/telemetry` sink, guaranteeing system administrators can audit the exact timing of the feedback loop.
+
+**10. Offline Verification & Pattern Mining**
+* *Transformation:* The `verify_rules.py` script mathematically proves the `RULES` table has no logical overlaps or hazard gaps. Simultaneously, `pattern_miner.py` sweeps the historical feedback logs to automatically draft and propose new hardcoded safety rules for human review. Once reviewed by a safety engineer, these rules can be manually promoted into the live `RULES` table to patch systemic blind spots.
 
 *(End of Pipeline)*

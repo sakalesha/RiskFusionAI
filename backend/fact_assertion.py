@@ -37,6 +37,10 @@ def assert_facts(state: Dict[str, Any], features: Dict[str, Any], events: List[D
             f = features[s_id]
             facts.append(Fact(zone, f"{s_type}_trend", f["sustained_direction"]))
             facts.append(Fact(zone, f"{s_type}_rate_of_change", f["rate_of_change"]))
+            if f.get("time_to_breach") is not None:
+                facts.append(Fact(zone, f"{s_type}_time_to_breach", f["time_to_breach"]))
+                if f["time_to_breach"] <= 60:
+                    facts.append(Fact(zone, f"{s_type}_impending_breach", True))
             
     # Anomaly facts
     for a_id, a_data in anomalies.items():

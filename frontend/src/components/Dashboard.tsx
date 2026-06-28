@@ -1,30 +1,18 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle, Activity, Users, ShieldX, ServerCrash } from "lucide-react";
+import { AlertTriangle, CheckCircle, Activity, Users, ShieldX, ServerCrash, Settings } from "lucide-react";
 import MapComponent from "./MapComponent";
-
-interface SensorData {
-  id: string;
-  type: string;
-  zone: string;
-  value: number;
-  unit: string;
-  threshold: number;
-}
-
-interface PermitData {
-  id: string;
-  type: string;
-  zone: string;
-  status: string;
-  workers: number;
-}
+import type { DashboardPayload, SensorData, PermitData } from "../types";
+import { logger } from "../utils/logger";
 
 export default function Dashboard() {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<DashboardPayload | null>(null);
   const [connectionStatus, setConnectionStatus] = useState("Connecting...");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isStale, setIsStale] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [actionTaken, setActionTaken] = useState<'confirmed' | 'rejected' | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // A5: Reconnection logic with backoff
   useEffect(() => {
@@ -46,17 +34,22 @@ export default function Dashboard() {
         setData(payload);
         setLastUpdated(new Date());
         setIsStale(false);
+        logger.interaction("WebSocket Payload Received");
+        // Reset feedback state for new analysis reasons
+        setActionTaken(null);
+        setSubmitError(null);
       };
       
       ws.onclose = () => {
-        // Exponential backoff up to 10s
         const backoff = Math.min(1000 * Math.pow(1.5, retryCount), 10000);
         setConnectionStatus(`Disconnected - Reconnecting in ${Math.round(backoff/1000)}s...`);
+        logger.warn("WebSocket Disconnected", { retryCount, backoff });
         retryCount++;
         reconnectTimeout = setTimeout(connect, backoff);
       };
       
-      ws.onerror = () => {
+      ws.onerror = (e) => {
+          logger.error("WebSocket Error", e);
           ws.close();
       };
     };
@@ -80,12 +73,12 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [lastUpdated]);
 
-  // A3: Feedback loop confirmation
   const handleConfirmRisk = async () => {
     if (!data?.analysis || !data?.state) return;
     setConfirming(true);
+    setSubmitError(null);
     try {
-      await fetch("http://localhost:8000/confirm-risk", {
+      const res = await fetch("http://localhost:8000/confirm-risk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -94,10 +87,40 @@ export default function Dashboard() {
           confirmed: true
         })
       });
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
+      logger.interaction("Operator Action", { action: "Confirm Risk" });
+      setActionTaken('confirmed');
     } catch (e) {
-      console.error(e);
+      setSubmitError('Failed to record confirmation — please retry or notify engineering.');
+      logger.error("Failed to confirm risk", e);
+    } finally {
+      setConfirming(false);
     }
-    setConfirming(false);
+  };
+
+  const handleRejectRisk = async () => {
+    if (!data?.analysis || !data?.state) return;
+    setRejecting(true);
+    setSubmitError(null);
+    try {
+      const res = await fetch("http://localhost:8000/reject-risk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: data.analysis,
+          facts: data.state.sensors.map((s: SensorData) => ({ entity: s.zone, attribute: s.type, value: s.value })),
+          confirmed: false
+        })
+      });
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
+      logger.interaction("Operator Action", { action: "Reject Risk" });
+      setActionTaken('rejected');
+    } catch (e) {
+      setSubmitError('Failed to record rejection — please retry or notify engineering.');
+      logger.error("Failed to reject risk", e);
+    } finally {
+      setRejecting(false);
+    }
   };
 
   const handleResolveAction = async (actionId: string) => {
@@ -107,8 +130,18 @@ export default function Dashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action_id: actionId })
       });
+      logger.interaction("Operator Action", { action: "Resolve Orchestrator Event", actionId });
     } catch (e) {
-      console.error(e);
+      logger.error("Failed to resolve action", e, { actionId });
+    }
+  };
+
+  const handleSimCommand = async (command: string) => {
+    try {
+      await fetch(`http://localhost:8000/api/simulation/${command}`, { method: "POST" });
+      logger.interaction("Simulation Command", { command });
+    } catch (e) {
+      logger.error(`Failed to send simulation command: ${command}`, e);
     }
   };
 
@@ -120,14 +153,14 @@ export default function Dashboard() {
     );
   }
 
-  const state = data?.state || {};
-  const analysis = data?.analysis || {};
+  const state = data?.state;
+  const analysis = data?.analysis;
   const recent_actions = data?.recent_actions || [];
   
   const isRiskDetected = analysis?.risk_detected;
   
   // A4: Distinguish Rule vs Pure Anomaly
-  const isPureAnomaly = isRiskDetected && (!analysis.rule_trace || analysis.rule_trace.length === 0);
+  const isPureAnomaly = isRiskDetected && (!analysis?.rule_trace || analysis.rule_trace.length === 0);
   
   // A6 & A7: Visual redundancy and styling
   const riskLevel = analysis?.risk_level?.toLowerCase() || 'none';
@@ -205,6 +238,16 @@ export default function Dashboard() {
               <div className="p-4 bg-slate-900/50 rounded-xl border border-slate-800">
                 {/* A7: Aggregate Reason */}
                 <p className="text-sm text-slate-300 leading-relaxed">{isStale ? "Cannot determine safety state. Check connectivity." : analysis?.reason || "Awaiting data..."}</p>
+                {/* Surface 1-hop Precautionary Alerts */}
+                {!isStale && analysis?.adjacent_warnings && analysis.adjacent_warnings.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-slate-700/50 flex flex-col gap-1">
+                    {analysis.adjacent_warnings.map((w, idx) => (
+                      <p key={idx} className="text-xs text-amber-400 font-medium tracking-wide">
+                        Adjacent Warning: {w.zone} at {w.level.toUpperCase()} level.
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
               
               {!isStale && isRiskDetected && analysis?.recommended_action && (
@@ -214,16 +257,26 @@ export default function Dashboard() {
                 </div>
               )}
               
-              {/* A3: Operator Feedback Loop */}
+              {/* Operator Feedback Loop */}
               {!isStale && isPureAnomaly && (
-                <div className="mt-4 flex justify-end">
+                <div className="mt-4 flex flex-col items-end gap-2">
+                  <div className="flex justify-end gap-3 w-full">
+                    <button 
+                      onClick={handleRejectRisk}
+                      disabled={rejecting || actionTaken !== null}
+                      className="flex-1 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {rejecting ? "Logging..." : (actionTaken === 'rejected' ? "Rejected" : "Reject as False Alarm")}
+                    </button>
                     <button 
                       onClick={handleConfirmRisk}
-                      disabled={confirming}
-                      className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                      disabled={confirming || actionTaken !== null}
+                      className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
                     >
-                      {confirming ? "Logging..." : "Confirm as Real Risk"}
+                      {confirming ? "Logging..." : (actionTaken === 'confirmed' ? "Confirmed" : "Confirm as Real Risk")}
                     </button>
+                  </div>
+                  {submitError && <p className="text-xs font-semibold text-rose-400 text-right">{submitError}</p>}
                 </div>
               )}
               
@@ -236,7 +289,7 @@ export default function Dashboard() {
                     {/* B1: Defensive logic for rules */}
                     <div>
                       <h4 className="text-xs text-slate-400 uppercase tracking-wider mb-2">Rules Fired</h4>
-                      {analysis?.rule_trace?.length > 0 ? (
+                      {analysis?.rule_trace && analysis.rule_trace.length > 0 ? (
                         <div className="space-y-2">
                           {analysis.rule_trace.map((rule: any, i: number) => (
                             <div key={i} className="bg-slate-900 border border-slate-800 p-2 rounded text-xs text-slate-300">
@@ -253,7 +306,7 @@ export default function Dashboard() {
                     {/* B2: Defensive logic for precedents */}
                     <div>
                       <h4 className="text-xs text-slate-400 uppercase tracking-wider mb-2">Retrieved Context</h4>
-                      {analysis?.retrieved_precedents?.length > 0 ? (
+                      {analysis?.retrieved_precedents && analysis.retrieved_precedents.length > 0 ? (
                         <div className="space-y-2">
                           {analysis.retrieved_precedents.map((doc: any, i: number) => (
                             <div key={i} className="bg-slate-900 border border-slate-800 p-2 rounded text-xs text-slate-300 flex flex-col gap-1">
@@ -294,6 +347,33 @@ export default function Dashboard() {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+          
+          <div className="bg-slate-900/40 border border-slate-800/50 p-6 rounded-2xl flex-1 mt-6">
+            <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <Settings className="w-5 h-5 text-indigo-400" />
+              Simulation Controls
+            </h2>
+            <div className="flex flex-col gap-3">
+               <div className="flex gap-2">
+                  <button onClick={() => state?.is_paused ? handleSimCommand('resume') : handleSimCommand('pause')} 
+                          className="flex-1 bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded border border-slate-700 text-sm font-semibold transition-colors">
+                    {state?.is_paused ? "▶ Resume" : "⏸ Pause"}
+                  </button>
+                  <button onClick={() => handleSimCommand('reset')} 
+                          className="flex-1 bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded border border-slate-700 text-sm font-semibold transition-colors">
+                    🔄 Reset Nominal
+                  </button>
+               </div>
+               <button onClick={() => handleSimCommand('inject/leak')} 
+                       className="bg-amber-900/50 hover:bg-amber-800/50 border border-amber-700 text-amber-100 px-3 py-2 rounded text-sm font-semibold transition-colors text-left flex items-center gap-2">
+                 ⚠️ Inject Gas Leak (H2S Spike)
+               </button>
+               <button onClick={() => handleSimCommand('inject/permit')} 
+                       className="bg-rose-900/50 hover:bg-rose-800/50 border border-rose-700 text-rose-100 px-3 py-2 rounded text-sm font-semibold transition-colors text-left flex items-center gap-2">
+                 🔥 Inject Permit Violation (Zone C)
+               </button>
             </div>
           </div>
         </div>

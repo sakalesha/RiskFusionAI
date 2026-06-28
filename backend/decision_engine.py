@@ -22,7 +22,8 @@ def build_decision(fired_rules: list, confidence: float, retrieved_precedents: l
         "rule_trace": fired_rules,
         "retrieved_precedents": retrieved_precedents or [],
         "affected_zones": list(affected_zones),
-        "recommended_action": None
+        "recommended_action": None,
+        "is_impending": False
     }
     
     if fired_rules:
@@ -33,12 +34,19 @@ def build_decision(fired_rules: list, confidence: float, retrieved_precedents: l
         descriptions = [rule.get("description", "") for rule in fired_rules]
         decision["reason"] = " | ".join(descriptions)
         
+        rule_ids = [rule.get("rule_id", "") for rule in fired_rules]
+        if "RULE-003" in rule_ids and "RULE-001" not in rule_ids and "RULE-002" not in rule_ids:
+            decision["is_impending"] = True
+        
         if "critical" in severities:
             decision["risk_level"] = "critical"
             decision["recommended_action"] = "IMMEDIATE RESPONSE REQUIRED. Check rule trace for details."
         elif "medium" in severities:
             decision["risk_level"] = "medium"
-            decision["recommended_action"] = "Dispatch safety inspector to investigate rules triggered."
+            if decision["is_impending"]:
+                decision["recommended_action"] = "Risk impending in < 60s. Take preventative action immediately."
+            else:
+                decision["recommended_action"] = "Dispatch safety inspector to investigate rules triggered."
             
     # Fallback for high-confidence anomalies that didn't match a hard rule
     elif confidence >= 0.75:

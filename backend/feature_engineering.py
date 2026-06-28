@@ -52,6 +52,12 @@ def compute_features(state: Dict[str, Any]) -> Dict[str, Any]:
             rate = (values[-1] - values[0]) / time_diff
         else:
             rate = 0.0
+            
+        # Predictive Lead Time
+        threshold = sensor.get("threshold")
+        time_to_breach = None
+        if threshold is not None and rate > 0 and val < threshold:
+            time_to_breach = (threshold - val) / rate
         
         # Sustained Direction
         check_len = min(5, len(values))
@@ -71,6 +77,7 @@ def compute_features(state: Dict[str, Any]) -> Dict[str, Any]:
             "mean": stats["mean"],
             "std_dev": std_dev,
             "rate_of_change": round(rate, 3),
+            "time_to_breach": round(time_to_breach, 1) if time_to_breach is not None else None,
             "sustained_direction": direction,
             "rolling_average": round(sum(values) / len(values), 2),
             "zone": sensor["zone"]

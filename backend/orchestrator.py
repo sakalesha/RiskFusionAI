@@ -61,12 +61,14 @@ class EmergencyOrchestrator:
                 from knowledge_graph import knowledge_graph
                 affected_zones = analysis.get("affected_zones", [])
                 warned_adjacent = set()
+                adjacent_warnings = []
                 
                 for zone in affected_zones:
                     adjacent_zones = knowledge_graph.get_adjacent_zones(zone)
                     for adj in adjacent_zones:
                         if adj not in affected_zones and adj not in warned_adjacent:
                             warned_adjacent.add(adj)
+                            adjacent_warnings.append({"zone": adj, "level": "precautionary"})
                             adj_action = {
                                 "id": f"PRE-{int(time.time() * 1000)}", # ensure unique ID
                                 "timestamp": time.time(),
@@ -76,6 +78,9 @@ class EmergencyOrchestrator:
                             }
                             actions.append(adj_action)
                             self.action_log.append(adj_action)
+                            
+                if adjacent_warnings:
+                    analysis["adjacent_warnings"] = adjacent_warnings
 
         return actions
 

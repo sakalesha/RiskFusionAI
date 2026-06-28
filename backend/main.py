@@ -44,6 +44,19 @@ import asyncio
 
 import time
 from vector_db import vector_db
+from collections import deque
+import statistics
+
+# Global metrics store
+latency_history = {
+    "feature_engineering_ms": deque(maxlen=100),
+    "cep_ms": deque(maxlen=100),
+    "anomaly_detection_ms": deque(maxlen=100),
+    "fact_assertion_ms": deque(maxlen=100),
+    "parallel_rules_and_retrieval_ms": deque(maxlen=100),
+    "decision_engine_ms": deque(maxlen=100),
+    "total_tick_ms": deque(maxlen=100)
+}
 
 async def process_state_tick(state):
     timing = {}
@@ -74,7 +87,7 @@ async def process_state_tick(state):
         zone_facts[f.entity].append(f)
         
     async def process_zone(zone, z_facts):
-        rules = rule_engine.evaluate(z_facts)
+        rules, near_misses = rule_engine.evaluate(z_facts)
         
         # Cheap pre-check for vector DB gating
         has_trigger = bool(rules)
@@ -91,17 +104,19 @@ async def process_state_tick(state):
         else:
             precedents = None
             
-        return rules, precedents
+        return rules, near_misses, precedents
 
     tasks = [process_zone(z, zf) for z, zf in zone_facts.items()]
     results = await asyncio.gather(*tasks) if tasks else []
     
     all_fired_rules = []
+    all_near_misses = []
     all_precedents = []
     skipped_retrieval = True
     
-    for r, p in results:
+    for r, nm, p in results:
         all_fired_rules.extend(r)
+        all_near_misses.extend(nm)
         if p is not None:
             all_precedents.extend(p)
             skipped_retrieval = False
@@ -109,8 +124,10 @@ async def process_state_tick(state):
     timing["parallel_rules_and_retrieval_ms"] = round((time.perf_counter() - t0) * 1000, 2)
     
     t0 = time.perf_counter()
-    confidence = calculate_confidence(all_fired_rules, anomalies)
+    confidence = calculate_confidence(all_fired_rules, anomalies, facts)
     decision = build_decision(all_fired_rules, confidence, all_precedents, anomalies)
+    if all_near_misses:
+        decision["near_misses"] = all_near_misses
     
     # Payload Shape Changes
     if not decision.get("risk_detected"):
@@ -122,10 +139,29 @@ async def process_state_tick(state):
             
     timing["decision_engine_ms"] = round((time.perf_counter() - t0) * 1000, 2)
     
+    # Calculate total
+    timing["total_tick_ms"] = round(sum(timing.values()), 2)
+    
+    # Store metrics
+    for k, v in timing.items():
+        if k in latency_history:
+            latency_history[k].append(v)
+    
     analysis = decision
     actions = orchestrator.handle_analysis(analysis, state)
     
     return analysis, actions, timing
+
+@app.get("/metrics")
+def get_metrics():
+    """Returns average latency metrics for the health dashboard."""
+    metrics = {}
+    for k, v in latency_history.items():
+        if v:
+            metrics[k] = round(statistics.mean(v), 2)
+        else:
+            metrics[k] = 0.0
+    return {"latency": metrics, "throughput": len(latency_history["total_tick_ms"])}
 
 @app.get("/analyze")
 async def analyze_current_state():
@@ -185,17 +221,50 @@ async def resolve_action(req: ResolveActionRequest):
         return {"status": "Action resolved"}
     return {"status": "Action not found or already resolved"}, 404
 
+@app.post("/api/simulation/pause")
+async def pause_simulation():
+    simulator.pause()
+    return {"status": "paused"}
+
+@app.post("/api/simulation/resume")
+async def resume_simulation():
+    simulator.resume()
+    return {"status": "resumed"}
+
+@app.post("/api/simulation/reset")
+async def reset_simulation():
+    simulator.reset_to_nominal()
+    return {"status": "reset_to_nominal"}
+
+@app.post("/api/simulation/inject/leak")
+async def inject_leak():
+    simulator.inject_gas_leak()
+    return {"status": "leak_injected"}
+
+@app.post("/api/simulation/inject/permit")
+async def inject_permit():
+    simulator.inject_permit_violation()
+    return {"status": "permit_injected"}
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
+    last_analysis = None
+    last_actions = []
+    last_timing = {}
     try:
         while True:
-            # Get current state and process tick
+            # Get current state
             state = simulator.get_current_state()
-            analysis, actions, timing = await process_state_tick(state)
             
-            if analysis.get("risk_detected"):
+            # Process tick only if not paused
+            if not state.get("is_paused") or last_analysis is None:
+                analysis, actions, timing = await process_state_tick(state)
+                last_analysis, last_actions, last_timing = analysis, actions, timing
+            else:
+                analysis, actions, timing = last_analysis, last_actions, last_timing
+            
+            if analysis.get("risk_detected") and not state.get("is_paused"):
                 print(f"(WS) >>> RISK DETECTED: Risk={analysis['risk_level']}, Confidence={analysis['confidence']}")
             
             # Send payload to client
@@ -205,11 +274,43 @@ async def websocket_endpoint(websocket: WebSocket):
                 "recent_actions": actions,
                 "timing_ms": timing
             }
-            print(f"Pushing state to WebSocket... Risk Detected: {analysis.get('risk_detected')}")
+            if not state.get("is_paused"):
+                print(f"Pushing state to WebSocket... Risk Detected: {analysis.get('risk_detected')}")
             await websocket.send_json(payload)
-            # Push updates every 30 seconds
+            # Push updates every 5 seconds
             await asyncio.sleep(5)
     except WebSocketDisconnect:
         print("Client disconnected from WebSocket")
+
+# Phase 1: Telemetry Sink
+class TelemetryPayload(BaseModel):
+    level: str
+    message: str
+    timestamp: str
+    context: dict | None = None
+    stack_trace: str | None = None
+
+import json
+
+@app.post("/api/telemetry")
+async def log_telemetry(payload: TelemetryPayload):
+    """
+    Sink for frontend telemetry, capturing UI crashes, latency, and interaction events.
+    """
+    telemetry_file = "frontend_telemetry.jsonl"
+    record = payload.model_dump()
+    
+    with open(telemetry_file, "a") as f:
+        f.write(json.dumps(record) + "\n")
+        
+    # Also log to standard output for visibility in terminal
+    if payload.level in ["ERROR", "FATAL"]:
+        print(f"(TELEMETRY ERROR) {payload.message} - {payload.context or ''}")
+        if payload.stack_trace:
+            print(f"Stack Trace:\n{payload.stack_trace}")
+    else:
+        print(f"(TELEMETRY {payload.level}) {payload.message} - {payload.context or ''}")
+        
+    return {"status": "logged"}
 
 

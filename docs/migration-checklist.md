@@ -91,3 +91,31 @@ This checklist tracks the implementation of the changes proposed in `RiskFusion-
 - [x] **Step 22: Feedback Loop Completeness & Instrumentation**
   - [x] Add `POST /reject-risk` endpoint to allow operators to dismiss false-positive risks.
   - [x] Instrument per-stage latency in `main.py` and log it to the payload.
+
+### Phase 7: Future Scale & Maturation
+- [x] **Step 23: Predictive Lead Time Forecasting (Priority)**
+  - [x] Extend Feature Engineering to project current rate-of-change into the future (e.g., "will breach in 40s").
+  - [x] Feed lead-time projections into the Decision Engine to differentiate immediate vs. impending risks.
+- [x] **Step 24: Closed-Loop Supervised Learning (Priority)**
+  - [x] Train a lightweight supervised classifier (e.g., gradient boosting) on the accumulated `confirm-risk` and `reject-risk` JSONL logs.
+  - [x] Introduce this classifier as a secondary statistical signal alongside the Z-score detector to feed the Bayesian blend based on actual plant history.
+- [x] **Step 25: Cross-Incident Pattern Mining**
+  - [x] Implement offline periodic analysis jobs over `candidate_rules.jsonl`.
+  - [x] Automatically spot systemic blind spots (e.g., recurring anomaly-only triggers sharing the same sensor pair) to draft and propose new compound rules for human review.
+- [x] **Step 26: Explainability and Near-Miss Surfacing**
+  - [x] Surface rules that *almost* fired (e.g., 3 of 4 conditions matched) from the Rule Engine's evaluation trace.
+  - [x] Send near-misses as lower-tier informational signals to operator dashboards.
+- [x] **Step 27: System Health & Capacity Dashboard**
+  - [x] Aggregate the per-stage latency instrumentation into an internal health dashboard.
+  - [x] Monitor embedding model throughput, pipeline tick budget overhead, and vector index scaling at the 10,000-sensor level.
+- [x] **Step 28: Formal Rule Set Verification**
+  - [x] Build offline symbolic tooling to formally verify the growing `rules` table.
+  - [x] Automatically detect contradicting rules and combinatorial hazard coverage gaps.
+
+### Phase 8: Stability & Telemetry Hardening
+- [x] **Step 29: ML Contract Hardening**
+  - [x] Convert feedback loop strings into structured JSON payloads for `feedback_loop.py`, `pattern_miner.py`, and `train_classifier.py`.
+- [x] **Step 30: Frontend Error Boundaries**
+  - [x] Wrap React UI in `<ErrorBoundary>` to catch malformed payload crashes.
+- [x] **Step 31: Structured Telemetry Pipeline**
+  - [x] Add backend `POST /api/telemetry` sink and frontend `logger.ts` for auditable interaction and crash logging.

@@ -11,7 +11,7 @@ graph TD
     end
 
     subgraph 1. Contextualization
-        FE[feature_engineering.py<br>Welford & Rates]
+        FE[feature_engineering.py<br>Welford & Rates & Lead Time]
         CEP[cep.py<br>Temporal Events]
         AD[anomaly_detection.py<br>Z-Scores & Mahalanobis]
     end
@@ -21,12 +21,13 @@ graph TD
     end
 
     subgraph 3. Parallel Zone Evaluation
-        RE[rule_engine.py<br>Declarative Short-Circuit]
+        RE[rule_engine.py<br>Sub-conditions & Near Misses]
         KG[knowledge_graph.py<br>Topology Cache]
         VDB[vector_db.py<br>Gated Semantic Search]
     end
 
     subgraph 4. Probabilistic Scoring
+        SC[supervised_classifier.py<br>Historical RandomForest]
         BN[bayesian_network.py<br>Heuristic Blending]
     end
 
@@ -37,6 +38,8 @@ graph TD
 
     subgraph 6. Human in the Loop
         FL[feedback_loop.py<br>Offline Tuning Logs]
+        PM[pattern_miner.py<br>Offline Combinatorial Rule Suggestion]
+        VR[verify_rules.py<br>Offline Formal Verification]
     end
 
     SIM --> FE
@@ -51,9 +54,11 @@ graph TD
     FA -->|Zone Grouped| RE
     KG -->|Pre-fetched| RE
     FA -->|Gate| VDB
+    FA --> SC
     
     RE --> BN
     AD --> BN
+    SC --> BN
     
     RE --> DE
     BN --> DE
@@ -107,6 +112,11 @@ graph TD
 * **Why is this step required?** Sensors have noise. A single tick moving up doesn't mean a leak.
 * **Technical implementation:** Uses Python's `all()` on a sliced `values[-5:]` list.
 * **Consequences if removed:** Downstream event processing would trigger false alarms on normal signal jitter.
+
+#### Step 4 — Predictive Lead Time Forecasting
+* **What the implementation does:** Computes the slope (rate of change) and extrapolates the time remaining until a hard safety threshold is breached.
+* **Why is this step required?** To allow the Rule Engine to differentiate between a threshold that has *already* been breached, and one that *will* be breached in 60 seconds (giving operators early warning).
+* **Technical implementation:** If rate of change is positive, `(threshold - current) / rate`. Flags `impending_breach`.
 
 ### Output
 A dictionary mapping sensor IDs to enriched features.
@@ -218,13 +228,11 @@ List of event objects.
 * **Technical implementation:** `zone_props = knowledge_graph.get_zone_properties(zone)`
 * **Consequences if removed:** If there are 100 rules, the system would execute 100 redundant $O(1)$ dictionary lookups to the graph. Caching drops it to 1.
 
-#### Step 3 — Short-Circuit Lambda Evaluation
-* **What the implementation does:** Evaluates rules using logical `and`.
-* **Why is this step required?** Performance.
-* **Technical implementation:** 
-  `"Hot Work" in z_facts and zone_props.get("flammable")`
-  Because it checks the fast local dictionary (`z_facts`) first, if "Hot Work" is not present, Python instantly aborts the lambda.
-* **Consequences if removed:** Massive CPU waste evaluating the slow tails of complex rules when the prerequisites aren't met.
+#### Step 3 — Sub-Condition Evaluation (Explainability)
+* **What the implementation does:** Evaluates rules not as monolithic lambdas, but as arrays of independent `conditions`.
+* **Why is this step required?** A monolithic boolean `AND` hides *why* a rule failed. Splitting conditions allows us to catch "near-misses".
+* **Technical implementation:** Iterates over sub-conditions. If $\ge 50\%$ pass, the system logs a `near_miss` flag. If $100\%$ pass, it fires the rule.
+* **Consequences if removed:** Near-miss intelligence is completely lost. Operator dashboards only see binary True/False alarms.
 
 ---
 
@@ -237,8 +245,8 @@ List of event objects.
 ### Internal Processing
 
 #### Step 1 — The Gate
-* **What the implementation does:** Scans zone facts. If no rules fired, no anomalies, and no events occurred, it skips the module.
-* **Why is this step required?** Neural networks are CPU-intensive. Running a transformer model on a completely safe, nominal factory state is a huge waste of resources.
+* **What the implementation does:** Scans zone facts. If no rules fired, no high anomaly scores are present, and no events occurred, it skips the module.
+* **Why is this step required?** Neural networks are CPU-intensive. Running a transformer model on a completely safe, nominal factory state is a huge waste of resources. The gate ensures that Vector Search runs either when a known rule triggers, OR when an anomaly score exceeds the threshold (to catch "unknown unknowns").
 * **Consequences if removed:** The 5-second tick loop would block, destroying system throughput.
 
 #### Step 2 — Embedding & Cosine Similarity
@@ -249,13 +257,15 @@ List of event objects.
 
 ---
 
-## Module 7: Bayesian Network (Heuristic) & Decision Engine
+## Module 7: Probabilistic Blending (Bayesian & Supervised)
 
 ### Purpose
-* **What problem it solves:** Combining True/False rules with 0.0-1.0 anomalies into a single probability.
+* **What problem it solves:** Combining binary True/False rules with 0.0-1.0 anomalies, and checking against historical correctness using Machine Learning.
 
 ### Internal Processing
-* **Technical implementation:** Assigns a base confidence of 0.85 if a hard rule fires. Then mathematically boosts it up to 0.99 based on the Z-score anomaly value. *Note: The current implementation is an arithmetic heuristic, not a theoretical probabilistic graphical model.*
+* **Supervised Classifier Inference (`supervised_classifier.py`):** Loads a scikit-learn `RandomForestClassifier` trained on historical operator feedback logs. Parses real-time `facts` into numeric arrays and predicts the historical probability that this pattern is a genuine risk (0.0 to 1.0).
+* **Technical blending implementation:** The engine uses a strong prior formula. If a rule fires, it establishes a base confidence of `0.85`. The historical classifier probability is then mathematically blended with the anomaly score to provide a boosting multiplier. 
+  * **Edge Case Policy:** If a rule fires but the anomaly/classifier scores are extremely low (e.g., $0.1$), the confidence is intentionally **not discounted** below $0.85$. Deterministic safety invariants (rules) provide 100% mathematical guarantees for known safety laws; statistical silence cannot override a known physical violation.
 * **Payload Shaping (Decision Engine):** If no risk is detected, deletes `rule_trace` and `retrieved_precedents` from the final JSON payload.
 * **Why is this required?** Saves massive amounts of network bandwidth and prevents the frontend browser from choking on empty arrays during fast WebSocket polling.
 
@@ -271,12 +281,20 @@ List of event objects.
 #### Step 1 — Precautionary Adjacency Warnings
 * **What the implementation does:** Reads `affected_zones`. Queries the Knowledge Graph for `adjacent_zones`. Emits secondary warnings to those nearby zones.
 * **Why is this required?** Fire spreads. If Zone A is exploding, workers in Zone B must be warned immediately.
+* **Policy & Limitations:** 
+  * **Reach:** Propagation is strictly limited to 1 hop (directly adjacent zones). It does not cascade infinitely. *Why 1-hop?* A 2-hop or infinite cascade creates an exponentially growing blast radius of alerts. 1-hop strikes the optimal balance between catching immediate adjacent danger (fire/gas spread) and preventing alert fatigue across the entire plant.
+  * **Alert Level Decay:** Confidence/severity does not decay proportionally; instead, the risk is hard-downgraded from whatever triggered it (e.g., `CRITICAL_RISK`) to a fixed `PRECAUTIONARY_ALERT` status for the adjacent zones.
 * **Technical implementation:** Set intersection loop over the graph topology.
 
 #### Step 2 — Feedback Logging
 * **What the implementation does:** Exposes `POST /reject-risk` and `POST /confirm-risk`. Dumps the exact `Fact` array at that microsecond to a JSONL file.
 * **Why is this required?** Z-score thresholds are hard to tune. By saving false positives and confirmed risks, Data Science teams can run offline offline hyperparameter tuning.
 * **Consequences if removed:** The AI would never improve.
+
+#### Step 3 — System Telemetry Sink
+* **What the implementation does:** Exposes `POST /api/telemetry` which acts as a flat-file sink (`frontend_telemetry.jsonl`) for client-side React UI logs.
+* **Why is this required?** It provides a complete audit trail of when the operator received a WebSocket payload, clicked a button, or when the React interface crashed (via `ErrorBoundary`).
+* **Consequences if removed:** If the operator's dashboard silently crashes due to a malformed backend payload, administrators would have zero visibility into the failure.
 
 ---
 

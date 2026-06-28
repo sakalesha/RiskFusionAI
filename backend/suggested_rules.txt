@@ -1,0 +1,219 @@
+# AUTO-GENERATED RULES MINED FROM CANDIDATE_RULES.JSONL
+# Mined from 150 confirmed anomalies.
+# Copy/paste these into backend/rule_engine.py
+
+# Pattern: ('gas_h2s_rate_of_change > 0.1', 'gas_h2s_trend == RISING') (Support: 120)
+    Rule(
+        id="AUTO-GEN-001",
+        description="gas h2s rate of change > 0.1 AND gas h2s trend == RISING (Auto-mined, support=120)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, gas_h2s_trend, RISING)"]
+        ) if (
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'gas_h2s_trend == RISING') (Support: 108)
+    Rule(
+        id="AUTO-GEN-002",
+        description="gas h2s level >= 8.0 AND gas h2s trend == RISING (Auto-mined, support=108)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, gas_h2s_trend, RISING)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'gas_h2s_rate_of_change > 0.1') (Support: 84)
+    Rule(
+        id="AUTO-GEN-003",
+        description="gas h2s level >= 8.0 AND gas h2s rate of change > 0.1 (Auto-mined, support=84)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", []))
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'gas_h2s_rate_of_change > 0.1', 'gas_h2s_trend == RISING') (Support: 84)
+    Rule(
+        id="AUTO-GEN-004",
+        description="gas h2s level >= 8.0 AND gas h2s rate of change > 0.1 AND gas h2s trend == RISING (Auto-mined, support=84)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, gas_h2s_trend, RISING)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_trend == RISING', 'has_active_permit == Hot Work') (Support: 79)
+    Rule(
+        id="AUTO-GEN-005",
+        description="gas h2s trend == RISING AND has active permit == Hot Work (Auto-mined, support=79)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_trend, RISING)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            "RISING" in z_facts.get("gas_h2s_trend", []) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_rate_of_change > 0.1', 'has_active_permit == Hot Work') (Support: 67)
+    Rule(
+        id="AUTO-GEN-006",
+        description="gas h2s rate of change > 0.1 AND has active permit == Hot Work (Auto-mined, support=67)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_rate_of_change > 0.1', 'gas_h2s_trend == RISING', 'has_active_permit == Hot Work') (Support: 67)
+    Rule(
+        id="AUTO-GEN-007",
+        description="gas h2s rate of change > 0.1 AND gas h2s trend == RISING AND has active permit == Hot Work (Auto-mined, support=67)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, gas_h2s_trend, RISING)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", []) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'has_active_permit == Hot Work') (Support: 56)
+    Rule(
+        id="AUTO-GEN-008",
+        description="gas h2s level >= 8.0 AND has active permit == Hot Work (Auto-mined, support=56)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'gas_h2s_trend == RISING', 'has_active_permit == Hot Work') (Support: 56)
+    Rule(
+        id="AUTO-GEN-009",
+        description="gas h2s level >= 8.0 AND gas h2s trend == RISING AND has active permit == Hot Work (Auto-mined, support=56)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, gas_h2s_trend, RISING)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", []) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 8.0', 'gas_h2s_rate_of_change > 0.1', 'has_active_permit == Hot Work') (Support: 46)
+    Rule(
+        id="AUTO-GEN-010",
+        description="gas h2s level >= 8.0 AND gas h2s rate of change > 0.1 AND has active permit == Hot Work (Auto-mined, support=46)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=8.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 8.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'gas_h2s_trend == RISING') (Support: 42)
+    Rule(
+        id="AUTO-GEN-011",
+        description="gas h2s level >= 5.0 AND gas h2s trend == RISING (Auto-mined, support=42)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, gas_h2s_trend, RISING)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'gas_h2s_rate_of_change > 0.1') (Support: 36)
+    Rule(
+        id="AUTO-GEN-012",
+        description="gas h2s level >= 5.0 AND gas h2s rate of change > 0.1 (Auto-mined, support=36)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", []))
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'gas_h2s_rate_of_change > 0.1', 'gas_h2s_trend == RISING') (Support: 36)
+    Rule(
+        id="AUTO-GEN-013",
+        description="gas h2s level >= 5.0 AND gas h2s rate of change > 0.1 AND gas h2s trend == RISING (Auto-mined, support=36)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, gas_h2s_trend, RISING)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'has_active_permit == Hot Work') (Support: 23)
+    Rule(
+        id="AUTO-GEN-014",
+        description="gas h2s level >= 5.0 AND has active permit == Hot Work (Auto-mined, support=23)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'gas_h2s_trend == RISING', 'has_active_permit == Hot Work') (Support: 23)
+    Rule(
+        id="AUTO-GEN-015",
+        description="gas h2s level >= 5.0 AND gas h2s trend == RISING AND has active permit == Hot Work (Auto-mined, support=23)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, gas_h2s_trend, RISING)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            "RISING" in z_facts.get("gas_h2s_trend", []) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
+# Pattern: ('gas_h2s_level >= 5.0', 'gas_h2s_rate_of_change > 0.1', 'has_active_permit == Hot Work') (Support: 21)
+    Rule(
+        id="AUTO-GEN-016",
+        description="gas h2s level >= 5.0 AND gas h2s rate of change > 0.1 AND has active permit == Hot Work (Auto-mined, support=21)",
+        severity="medium",
+        condition=lambda zone, z_facts, zone_props: (
+            True, [f"Fact({zone}, gas_h2s_level, >=5.0)", f"Fact({zone}, gas_h2s_rate_of_change, >0.1)", f"Fact({zone}, has_active_permit, Hot Work)"]
+        ) if (
+            any(v >= 5.0 for v in z_facts.get("gas_h2s_level", [])) and
+            any(v > 0.1 for v in z_facts.get("gas_h2s_rate_of_change", [])) and
+            "Hot Work" in z_facts.get("has_active_permit", [])
+        ) else (False, [])
+    ),
+
