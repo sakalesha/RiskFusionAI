@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle, Activity, Users } from "lucide-react";
+import { AlertTriangle, CheckCircle, Activity, Users, ShieldX, ServerCrash } from "lucide-react";
 import MapComponent from "./MapComponent";
 
 interface SensorData {
@@ -22,30 +22,97 @@ interface PermitData {
 export default function Dashboard() {
   const [data, setData] = useState<any>(null);
   const [connectionStatus, setConnectionStatus] = useState("Connecting...");
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [isStale, setIsStale] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
+  // A5: Reconnection logic with backoff
   useEffect(() => {
-    // Connect to our FastAPI WebSocket
-    const ws = new WebSocket("ws://localhost:8000/ws");
-
-    ws.onopen = () => {
-      setConnectionStatus("Connected - Live Data");
+    let ws: WebSocket;
+    let reconnectTimeout: ReturnType<typeof setTimeout>;
+    let retryCount = 0;
+    
+    const connect = () => {
+      ws = new WebSocket("ws://localhost:8000/ws");
+      
+      ws.onopen = () => {
+        setConnectionStatus("Connected - Live Data");
+        retryCount = 0;
+        setIsStale(false);
+      };
+      
+      ws.onmessage = (event) => {
+        const payload = JSON.parse(event.data);
+        setData(payload);
+        setLastUpdated(new Date());
+        setIsStale(false);
+      };
+      
+      ws.onclose = () => {
+        // Exponential backoff up to 10s
+        const backoff = Math.min(1000 * Math.pow(1.5, retryCount), 10000);
+        setConnectionStatus(`Disconnected - Reconnecting in ${Math.round(backoff/1000)}s...`);
+        retryCount++;
+        reconnectTimeout = setTimeout(connect, backoff);
+      };
+      
+      ws.onerror = () => {
+          ws.close();
+      };
     };
-
-    ws.onmessage = (event) => {
-      const payload = JSON.parse(event.data);
-      setData(payload);
-    };
-
-    ws.onclose = () => {
-      setConnectionStatus("Disconnected");
-    };
-
+    
+    connect();
+    
     return () => {
-      ws.close();
+      clearTimeout(reconnectTimeout);
+      if (ws) ws.close();
     };
   }, []);
 
-  if (!data) {
+  // Staleness check
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (lastUpdated && (new Date().getTime() - lastUpdated.getTime() > 10000)) {
+        setIsStale(true);
+        setConnectionStatus("Stale Data - Connection Lost");
+      }
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [lastUpdated]);
+
+  // A3: Feedback loop confirmation
+  const handleConfirmRisk = async () => {
+    if (!data?.analysis || !data?.state) return;
+    setConfirming(true);
+    try {
+      await fetch("http://localhost:8000/confirm-risk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: data.analysis,
+          facts: data.state.sensors.map((s: SensorData) => ({ entity: s.zone, attribute: s.type, value: s.value })),
+          confirmed: true
+        })
+      });
+    } catch (e) {
+      console.error(e);
+    }
+    setConfirming(false);
+  };
+
+  const handleResolveAction = async (actionId: string) => {
+    try {
+      await fetch("http://localhost:8000/resolve-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action_id: actionId })
+      });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  if (!data && !isStale) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-slate-950 text-white">
         <div className="text-xl animate-pulse text-cyan-400">Loading RiskFusion Intelligence Engine...</div>
@@ -53,8 +120,44 @@ export default function Dashboard() {
     );
   }
 
-  const { state, analysis, recent_actions } = data;
+  const state = data?.state || {};
+  const analysis = data?.analysis || {};
+  const recent_actions = data?.recent_actions || [];
+  
   const isRiskDetected = analysis?.risk_detected;
+  
+  // A4: Distinguish Rule vs Pure Anomaly
+  const isPureAnomaly = isRiskDetected && (!analysis.rule_trace || analysis.rule_trace.length === 0);
+  
+  // A6 & A7: Visual redundancy and styling
+  const riskLevel = analysis?.risk_level?.toLowerCase() || 'none';
+  let BannerIcon = CheckCircle;
+  let bannerColor = 'bg-emerald-950/20 border-emerald-900/50';
+  let iconColor = 'text-emerald-500';
+  let title = "ALL SYSTEMS NOMINAL";
+  
+  if (isStale) {
+      BannerIcon = ServerCrash;
+      bannerColor = 'bg-slate-900/80 border-slate-700';
+      iconColor = 'text-slate-400';
+      title = "CONNECTION LOST - STALE DATA";
+  } else if (isRiskDetected) {
+      if (riskLevel === 'critical') {
+          BannerIcon = ShieldX;
+          bannerColor = 'bg-rose-950/40 border-rose-800/50 shadow-[0_0_30px_rgba(225,29,72,0.15)]';
+          iconColor = 'text-rose-500';
+          title = "CRITICAL RISK DETECTED";
+      } else if (riskLevel === 'medium') {
+          BannerIcon = AlertTriangle;
+          bannerColor = 'bg-amber-950/30 border-amber-800/50 shadow-[0_0_20px_rgba(245,158,11,0.15)]';
+          iconColor = 'text-amber-500';
+          title = "MEDIUM RISK DETECTED";
+      }
+      
+      if (isPureAnomaly) {
+          title = "STATISTICAL ANOMALY FLAGGED";
+      }
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 font-sans">
@@ -66,7 +169,7 @@ export default function Dashboard() {
           <p className="text-slate-400 mt-1">Industrial Safety Intelligence</p>
         </div>
         <div className="flex items-center gap-3 bg-slate-900 px-4 py-2 rounded-full border border-slate-800 shadow-inner">
-          <div className={`w-3 h-3 rounded-full ${connectionStatus.includes('Connected') ? 'bg-emerald-400 animate-pulse' : 'bg-red-500'}`}></div>
+          <div className={`w-3 h-3 rounded-full ${(!isStale && connectionStatus.includes('Live')) ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></div>
           <span className="text-sm text-slate-300 font-medium">{connectionStatus}</span>
         </div>
       </header>
@@ -74,26 +177,100 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: AI Analysis & Actions */}
         <div className="flex flex-col gap-6">
-          <div className={`p-6 rounded-2xl border backdrop-blur-sm transition-all duration-500 ${isRiskDetected ? 'bg-rose-950/40 border-rose-800/50 shadow-[0_0_30px_rgba(225,29,72,0.15)]' : 'bg-emerald-950/20 border-emerald-900/50'}`}>
-            <div className="flex items-center gap-3 mb-4">
-              {isRiskDetected ? <AlertTriangle className="text-rose-500 w-6 h-6" /> : <CheckCircle className="text-emerald-500 w-6 h-6" />}
-              <h2 className="text-xl font-semibold">AI Risk Analysis</h2>
+          <div className={`p-6 rounded-2xl border backdrop-blur-sm transition-all duration-500 ${bannerColor}`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <BannerIcon className={`${iconColor} w-6 h-6`} />
+                <h2 className={`text-xl font-semibold ${isStale ? 'text-slate-400' : ''}`}>{title}</h2>
+              </div>
+              
+              {/* A1: Confidence Display */}
+              {!isStale && isRiskDetected && analysis?.confidence !== undefined && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs uppercase tracking-wider text-slate-400">Confidence</span>
+                  <div className="bg-slate-900 border border-slate-700 rounded-full px-3 py-1 flex items-center gap-2">
+                    <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div 
+                        className={`h-full ${analysis.confidence >= 0.8 ? 'bg-emerald-500' : 'bg-amber-500'}`} 
+                        style={{ width: `${analysis.confidence * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-sm font-mono font-bold text-white">{(analysis.confidence * 100).toFixed(0)}%</span>
+                  </div>
+                </div>
+              )}
             </div>
+            
             <div className="space-y-4">
-              <div>
-                <p className="text-sm text-slate-400 uppercase tracking-wider mb-1">Status</p>
-                <p className={`text-lg font-medium ${isRiskDetected ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {isRiskDetected ? `RISK LEVEL: ${analysis?.risk_level?.toUpperCase()}` : "ALL SYSTEMS NOMINAL"}
-                </p>
-              </div>
               <div className="p-4 bg-slate-900/50 rounded-xl border border-slate-800">
-                <p className="text-sm text-slate-300 leading-relaxed">{analysis?.reason}</p>
+                {/* A7: Aggregate Reason */}
+                <p className="text-sm text-slate-300 leading-relaxed">{isStale ? "Cannot determine safety state. Check connectivity." : analysis?.reason || "Awaiting data..."}</p>
               </div>
-              {isRiskDetected && analysis?.recommended_action && (
-                <div className="mt-4 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl">
-                  <p className="text-sm font-semibold text-rose-400 mb-1">RECOMMENDED ACTION:</p>
+              
+              {!isStale && isRiskDetected && analysis?.recommended_action && (
+                <div className={`mt-4 p-4 rounded-xl border ${riskLevel === 'critical' ? 'bg-rose-500/10 border-rose-500/20' : 'bg-amber-500/10 border-amber-500/20'}`}>
+                  <p className={`text-sm font-semibold mb-1 ${riskLevel === 'critical' ? 'text-rose-400' : 'text-amber-400'}`}>RECOMMENDED ACTION:</p>
                   <p className="text-slate-200">{analysis.recommended_action}</p>
                 </div>
+              )}
+              
+              {/* A3: Operator Feedback Loop */}
+              {!isStale && isPureAnomaly && (
+                <div className="mt-4 flex justify-end">
+                    <button 
+                      onClick={handleConfirmRisk}
+                      disabled={confirming}
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {confirming ? "Logging..." : "Confirm as Real Risk"}
+                    </button>
+                </div>
+              )}
+              
+              {!isStale && isRiskDetected && analysis && (
+                <details className="mt-4 group bg-slate-900/50 rounded-xl border border-slate-700 overflow-hidden">
+                  <summary className="p-3 cursor-pointer text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
+                    <span>Evidence & Trace Data</span>
+                  </summary>
+                  <div className="p-4 border-t border-slate-700 bg-slate-950/50 space-y-4">
+                    {/* B1: Defensive logic for rules */}
+                    <div>
+                      <h4 className="text-xs text-slate-400 uppercase tracking-wider mb-2">Rules Fired</h4>
+                      {analysis?.rule_trace?.length > 0 ? (
+                        <div className="space-y-2">
+                          {analysis.rule_trace.map((rule: any, i: number) => (
+                            <div key={i} className="bg-slate-900 border border-slate-800 p-2 rounded text-xs text-slate-300">
+                              <span className="text-rose-400 font-bold mr-2">{rule.rule_id}</span>
+                              {rule.description}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 italic">No hardcoded rules fired.</p>
+                      )}
+                    </div>
+                    
+                    {/* B2: Defensive logic for precedents */}
+                    <div>
+                      <h4 className="text-xs text-slate-400 uppercase tracking-wider mb-2">Retrieved Context</h4>
+                      {analysis?.retrieved_precedents?.length > 0 ? (
+                        <div className="space-y-2">
+                          {analysis.retrieved_precedents.map((doc: any, i: number) => (
+                            <div key={i} className="bg-slate-900 border border-slate-800 p-2 rounded text-xs text-slate-300 flex flex-col gap-1">
+                              <div>
+                                <span className="text-cyan-400 font-bold mr-2">{doc.doc_id}</span>
+                                <span className="text-slate-500 uppercase tracking-wider text-[10px] mr-2">[{doc.type}]</span>
+                              </div>
+                              <span className="text-slate-400">{doc.content}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 italic">No related historical incidents found.</p>
+                      )}
+                    </div>
+                  </div>
+                </details>
               )}
             </div>
           </div>
@@ -104,7 +281,7 @@ export default function Dashboard() {
               Live Sensor Telemetry
             </h2>
             <div className="space-y-3">
-              {state.sensors?.map((sensor: SensorData) => (
+              {state?.sensors?.map((sensor: SensorData) => (
                 <div key={sensor.id} className="flex justify-between items-center p-3 bg-slate-800/30 rounded-lg">
                   <div>
                     <p className="text-sm font-medium text-slate-200">{sensor.type.replace('gas_', '').toUpperCase()} Gas</p>
@@ -124,10 +301,10 @@ export default function Dashboard() {
         {/* Right Column: Geospatial Map */}
         <div className="lg:col-span-2 flex flex-col gap-6">
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-2xl overflow-hidden h-[500px] relative shadow-2xl">
-             <MapComponent state={state} isRiskDetected={isRiskDetected} />
+             {state && <MapComponent state={state} isRiskDetected={isRiskDetected} />}
              <div className="absolute top-4 left-4 bg-slate-950/80 backdrop-blur-md p-3 rounded-xl border border-slate-700 z-[1000]">
                 <h3 className="text-sm font-semibold mb-2">Active Work Permits</h3>
-                {state.active_permits?.map((permit: PermitData) => (
+                {state?.active_permits?.map((permit: PermitData) => (
                   <div key={permit.id} className="flex items-center gap-2 text-xs text-slate-300 mb-1">
                     <Users className="w-3 h-3 text-cyan-400" />
                     <span>{permit.type} ({permit.workers} workers) - {permit.zone}</span>
@@ -141,21 +318,41 @@ export default function Dashboard() {
             <h2 className="text-lg font-semibold mb-4">Orchestrator Action Log</h2>
             <div className="space-y-2 max-h-40 overflow-y-auto pr-2 custom-scrollbar">
               {recent_actions && recent_actions.length > 0 ? (
-                recent_actions.map((action: any) => (
-                  <div key={action.id} className="flex items-start gap-3 p-3 bg-slate-800/30 rounded-lg border-l-2 border-amber-500">
-                    <div className="text-xs text-slate-500 mt-0.5">{new Date(action.timestamp * 1000).toLocaleTimeString()}</div>
-                    <div>
-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 mb-1 inline-block">
-                        {action.type}
-                      </span>
-                      <p className="text-sm text-slate-300">{action.description}</p>
+                recent_actions.map((action: any) => {
+                  // A2: HUMAN_REVIEW distinctive styling
+                  const isHumanReview = action.type === 'HUMAN_REVIEW';
+                  const isResolved = action.status === 'resolved';
+                  return (
+                    <div key={action.id} className={`flex items-start gap-3 p-3 rounded-lg border-l-2 ${isHumanReview && !isResolved ? 'bg-amber-900/30 border-amber-500' : 'bg-slate-800/30 border-slate-500'}`}>
+                      <div className="text-xs text-slate-500 mt-0.5">{new Date(action.timestamp * 1000).toLocaleTimeString()}</div>
+                      <div className="flex-1">
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full mb-1 inline-block ${isHumanReview && !isResolved ? 'bg-amber-500 text-slate-900' : 'bg-slate-700 text-slate-300'}`}>
+                          {action.type}
+                        </span>
+                        {isHumanReview && !isResolved && <span className="ml-2 text-xs font-bold text-amber-400 tracking-wide">AWAITING OPERATOR ACTION</span>}
+                        {isResolved && <span className="ml-2 text-xs font-bold text-emerald-400 tracking-wide">RESOLVED</span>}
+                        <p className={`text-sm ${isHumanReview && !isResolved ? 'text-amber-100' : 'text-slate-300'}`}>{action.description}</p>
+                      </div>
+                      {!isResolved && (action.status === 'pending_review' || action.status === 'unacknowledged') && (
+                        <button 
+                          onClick={() => handleResolveAction(action.id)}
+                          className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded text-xs font-semibold transition-colors shrink-0"
+                        >
+                          Resolve
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <p className="text-slate-500 text-sm italic">No emergency actions triggered recently.</p>
               )}
             </div>
+          </div>
+          
+          {/* B3: Performance timing footprint */}
+          <div className="text-right text-[10px] text-slate-600 font-mono">
+            {lastUpdated && `Last tick processed at: ${lastUpdated.toISOString()}`}
           </div>
         </div>
       </div>

@@ -30,3 +30,7 @@ build/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Debug and retired files
+*_retired.py
+debug_*.py

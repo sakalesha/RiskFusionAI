@@ -29,6 +29,36 @@ Our system architecture is split into a real-time Backend Engine and a live Dash
 
 ---
 
+## Technical Implementation Details
+
+### 1. AI Agent (`backend/agent.py`)
+The AI engine connects to the **Groq API** using the `llama-3.3-70b-versatile` model. We use structured prompt engineering to enforce a strict JSON response format.
+- **Input**: The current facility state (sensors and permits) is serialized to JSON and injected into the prompt context.
+- **Output**: The LLM reliably outputs a schema containing `risk_detected` (boolean), `risk_level`, `reason`, and `recommended_action`.
+- **Optimization**: To prevent API rate limit exhaustion from the continuous WebSocket loop, the agent includes an intelligent caching mechanism to reuse recent analysis results during rapid polling.
+
+### 2. Facility Simulator (`backend/simulator.py`)
+A continuous background simulator mocks a live industrial IoT environment.
+- It dynamically generates fluctuating sensor data: **Gas** (ppm), **Temperature** (°C), and **Pressure** (PSI) across various facility zones (e.g., Zone A, Zone B).
+- It maintains a registry of active worker permits, randomly simulating high-risk activities like "Hot Work" (welding).
+
+### 3. Safety Orchestrator (`backend/orchestrator.py`)
+The Orchestrator acts as the physical "hands" of the system. 
+- When the AI returns a `risk_level` of `medium` or `critical`, the Orchestrator parses the response and executes automated fallback logic.
+- It logs emergency events and is designed to theoretically interface with real-world ICS/SCADA systems (e.g., shutting down pipelines, sounding alarms, or digitally revoking permits).
+
+### 4. Asynchronous WebSocket Engine (`backend/main.py`)
+FastAPI handles the high-throughput communication bridge.
+- An asynchronous `while True` loop continually polls the simulator, requests AI analysis, and processes orchestrator actions.
+- The aggregated payload is pushed to all connected clients via a WebSocket (`/ws`) every 2 seconds, enabling ultra-low latency frontend updates.
+
+### 5. Live React Dashboard (`frontend/src/`)
+A responsive Single Page Application built with React, TypeScript, and Vite.
+- Connects to the FastAPI WebSocket on component mount.
+- Utilizes React state management to instantly reflect changes in facility sensor readings, display the AI's real-time thought process, and show the log of triggered emergency actions.
+
+---
+
 ## Running Locally
 
 **1. Clone the repository**
