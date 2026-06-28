@@ -1,3 +1,4 @@
+import { API_URL } from "../config";
 type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'FATAL' | 'INTERACTION';
 
 export class Logger {
@@ -11,7 +12,7 @@ export class Logger {
     };
 
     try {
-      await fetch("http://localhost:8000/api/telemetry", {
+      await fetch(`${API_URL}/api/telemetry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)

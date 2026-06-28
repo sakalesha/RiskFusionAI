@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Activity, Server, Clock, Cpu, Zap, Database } from "lucide-react";
+import { API_URL } from "../config";
 
 interface Metrics {
   latency: {
@@ -20,7 +21,8 @@ export default function HealthDashboard() {
   useEffect(() => {
     const fetchMetrics = async () => {
       try {
-        const res = await fetch("http://localhost:8000/metrics");
+        const res = await fetch(`${API_URL}/metrics`);
+        if (!res.ok) throw new Error("Failed to fetch");
         const data = await res.json();
         setMetrics(data);
       } catch (err) {

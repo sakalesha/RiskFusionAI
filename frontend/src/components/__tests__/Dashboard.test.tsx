@@ -172,7 +172,7 @@ describe('Dashboard Component', () => {
     fireEvent.click(screen.getByText('Confirm as Real Risk'));
 
     // Verify it posts
-    expect(globalThis.fetch).toHaveBeenCalledWith('http://localhost:8000/confirm-risk', expect.any(Object));
+    expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('/confirm-risk'), expect.any(Object));
 
     // Verify button changes to Confirmed and BOTH buttons are disabled
     await waitFor(() => {
@@ -214,10 +214,10 @@ describe('Dashboard Component', () => {
 
     // Click Pause
     fireEvent.click(screen.getByText('⏸ Pause'));
-    expect(globalThis.fetch).toHaveBeenCalledWith('http://localhost:8000/api/simulation/pause', { method: 'POST' });
+    expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/simulation/pause'), { method: 'POST' });
 
     // Click Inject Leak
     fireEvent.click(screen.getByText('⚠️ Inject Gas Leak (H2S Spike)'));
-    expect(globalThis.fetch).toHaveBeenCalledWith('http://localhost:8000/api/simulation/inject/leak', { method: 'POST' });
+    expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/simulation/inject/leak'), { method: 'POST' });
   });
 });
