@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle, Activity, Users, ShieldX, ServerCrash, Settings } from "lucide-react";
 import MapComponent from "./MapComponent";
+import { API_URL, WS_URL } from "../config";
 import type { DashboardPayload, SensorData, PermitData } from "../types";
 import { logger } from "../utils/logger";
 
@@ -21,7 +22,7 @@ export default function Dashboard() {
     let retryCount = 0;
     
     const connect = () => {
-      ws = new WebSocket("ws://localhost:8000/ws");
+      ws = new WebSocket(WS_URL);
       
       ws.onopen = () => {
         setConnectionStatus("Connected - Live Data");
@@ -78,7 +79,7 @@ export default function Dashboard() {
     setConfirming(true);
     setSubmitError(null);
     try {
-      const res = await fetch("http://localhost:8000/confirm-risk", {
+      const res = await fetch(`${API_URL}/confirm-risk`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -103,7 +104,7 @@ export default function Dashboard() {
     setRejecting(true);
     setSubmitError(null);
     try {
-      const res = await fetch("http://localhost:8000/reject-risk", {
+      const res = await fetch(`${API_URL}/reject-risk`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -125,7 +126,7 @@ export default function Dashboard() {
 
   const handleResolveAction = async (actionId: string) => {
     try {
-      await fetch("http://localhost:8000/resolve-action", {
+      await fetch(`${API_URL}/resolve-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action_id: actionId })
@@ -138,7 +139,7 @@ export default function Dashboard() {
 
   const handleSimCommand = async (command: string) => {
     try {
-      await fetch(`http://localhost:8000/api/simulation/${command}`, { method: "POST" });
+      await fetch(`${API_URL}/api/simulation/${command}`, { method: "POST" });
       logger.interaction("Simulation Command", { command });
     } catch (e) {
       logger.error(`Failed to send simulation command: ${command}`, e);
@@ -157,7 +158,7 @@ export default function Dashboard() {
   const analysis = data?.analysis;
   const recent_actions = data?.recent_actions || [];
   
-  const isRiskDetected = analysis?.risk_detected;
+  const isRiskDetected = analysis?.risk_detected ?? false;
   
   // A4: Distinguish Rule vs Pure Anomaly
   const isPureAnomaly = isRiskDetected && (!analysis?.rule_trace || analysis.rule_trace.length === 0);
