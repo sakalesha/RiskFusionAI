@@ -1,5 +1,8 @@
 import asyncio
 import numpy as np
+import os
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 from sentence_transformers import SentenceTransformer
 
 class VectorDB:
